@@ -1,0 +1,217 @@
+-- =============================================================================
+-- WakeNote v1.0 - Offline-First Local Database Schema (SQLDelight)
+-- Mirrors Supabase schema + Outbox Queue + Per-Device Reminder/Wake State
+-- =============================================================================
+
+CREATE TABLE local_folders (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  color_hex TEXT,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_status TEXT NOT NULL DEFAULT 'PENDING_UPSERT'
+);
+
+CREATE TABLE local_tags (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  color_hex TEXT,
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_status TEXT NOT NULL DEFAULT 'PENDING_UPSERT'
+);
+
+CREATE TABLE local_notes (
+  id TEXT NOT NULL PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  folder_id TEXT,
+  title TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '',
+  is_pinned INTEGER NOT NULL DEFAULT 0,
+  color_hex TEXT,
+  -- Scheduled Reminder configuration
+  reminder_enabled INTEGER NOT NULL DEFAULT 0,
+  reminder_type TEXT NOT NULL DEFAULT 'NONE',
+  remind_at_ms INTEGER,
+  remind_local_time TEXT,
+  remind_timezone TEXT,
+  remind_repeat_daily INTEGER NOT NULL DEFAULT 0,
+  -- Special Desktop feature: repeat on every PC boot/wake until turned off
+  wake_reminder_enabled INTEGER NOT NULL DEFAULT 0,
+  -- Sync metadata
+  created_at_ms INTEGER NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_status TEXT NOT NULL DEFAULT 'PENDING_UPSERT'
+);
+
+CREATE TABLE local_note_tags (
+  note_id TEXT NOT NULL,
+  tag_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  updated_at_ms INTEGER NOT NULL,
+  deleted_at_ms INTEGER,
+  sync_status TEXT NOT NULL DEFAULT 'PENDING_UPSERT',
+  PRIMARY KEY (note_id, tag_id)
+);
+
+-- Outbox queue for ordered, idempotent, retryable background pushes
+CREATE TABLE pending_ops (
+  id INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
+  entity_type TEXT NOT NULL,
+  entity_id TEXT NOT NULL,
+  op_type TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  created_at_ms INTEGER NOT NULL,
+  retry_count INTEGER NOT NULL DEFAULT 0,
+  last_error TEXT
+);
+
+-- Device-local reminder & boot/wake execution state (intentionally NOT synced)
+CREATE TABLE local_reminder_state (
+  note_id TEXT NOT NULL PRIMARY KEY,
+  next_trigger_epoch_ms INTEGER,
+  last_fired_at_ms INTEGER,
+  last_wake_triggered_at_ms INTEGER,
+  dismissed_for_session INTEGER NOT NULL DEFAULT 0
+);
+
+-- Key-value sync metadata (last_pulled_at per table, device_id, theme, tray prefs)
+CREATE TABLE sync_meta (
+  meta_key TEXT NOT NULL PRIMARY KEY,
+  meta_value TEXT NOT NULL
+);
+
+CREATE INDEX idx_local_notes_user_active ON local_notes(user_id, deleted_at_ms, is_pinned, updated_at_ms);
+CREATE INDEX idx_local_notes_wake ON local_notes(user_id, wake_reminder_enabled, deleted_at_ms);
+CREATE INDEX idx_pending_ops_entity ON pending_ops(entity_type, entity_id);
+
+-- -----------------------------------------------------------------------------
+-- Queries: Folders
+-- -----------------------------------------------------------------------------
+selectActiveFolders:
+SELECT * FROM local_folders
+WHERE user_id = ? AND deleted_at_ms IS NULL
+ORDER BY sort_order ASC, name ASC;
+
+upsertFolder:
+INSERT OR REPLACE INTO local_folders(
+  id, user_id, name, color_hex, sort_order, created_at_ms, updated_at_ms, deleted_at_ms, sync_status
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+-- -----------------------------------------------------------------------------
+-- Queries: Tags
+-- -----------------------------------------------------------------------------
+selectActiveTags:
+SELECT * FROM local_tags
+WHERE user_id = ? AND deleted_at_ms IS NULL
+ORDER BY name ASC;
+
+upsertTag:
+INSERT OR REPLACE INTO local_tags(
+  id, user_id, name, color_hex, created_at_ms, updated_at_ms, deleted_at_ms, sync_status
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+-- -----------------------------------------------------------------------------
+-- Queries: Notes
+-- -----------------------------------------------------------------------------
+selectActiveNotes:
+SELECT * FROM local_notes
+WHERE user_id = ? AND deleted_at_ms IS NULL
+ORDER BY is_pinned DESC, updated_at_ms DESC;
+
+selectNoteById:
+SELECT * FROM local_notes WHERE id = ?;
+
+selectActiveWakeNotes:
+SELECT * FROM local_notes
+WHERE user_id = ? AND wake_reminder_enabled = 1 AND deleted_at_ms IS NULL
+ORDER BY updated_at_ms DESC;
+
+selectActiveScheduledReminders:
+SELECT * FROM local_notes
+WHERE user_id = ? AND reminder_enabled = 1 AND reminder_type != 'NONE' AND deleted_at_ms IS NULL;
+
+upsertNote:
+INSERT OR REPLACE INTO local_notes(
+  id, user_id, folder_id, title, content, is_pinned, color_hex,
+  reminder_enabled, reminder_type, remind_at_ms, remind_local_time, remind_timezone,
+  remind_repeat_daily, wake_reminder_enabled,
+  created_at_ms, updated_at_ms, deleted_at_ms, sync_status
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+softDeleteNote:
+UPDATE local_notes
+SET deleted_at_ms = ?, updated_at_ms = ?, sync_status = ?
+WHERE id = ?;
+
+countActiveNotes:
+SELECT COUNT(*) FROM local_notes WHERE user_id = ? AND deleted_at_ms IS NULL;
+
+countWakeNotes:
+SELECT COUNT(*) FROM local_notes
+WHERE user_id = ? AND wake_reminder_enabled = 1 AND deleted_at_ms IS NULL;
+
+-- -----------------------------------------------------------------------------
+-- Queries: Note Tags
+-- -----------------------------------------------------------------------------
+selectTagsForNote:
+SELECT t.* FROM local_tags t
+INNER JOIN local_note_tags nt ON nt.tag_id = t.id
+WHERE nt.note_id = ? AND nt.deleted_at_ms IS NULL AND t.deleted_at_ms IS NULL
+ORDER BY t.name ASC;
+
+upsertNoteTag:
+INSERT OR REPLACE INTO local_note_tags(
+  note_id, tag_id, user_id, updated_at_ms, deleted_at_ms, sync_status
+) VALUES (?, ?, ?, ?, ?, ?);
+
+-- -----------------------------------------------------------------------------
+-- Queries: Outbox Queue (pending_ops)
+-- -----------------------------------------------------------------------------
+selectPendingOps:
+SELECT * FROM pending_ops ORDER BY id ASC LIMIT ?;
+
+countPendingOps:
+SELECT COUNT(*) FROM pending_ops;
+
+deletePendingOpsForEntity:
+DELETE FROM pending_ops WHERE entity_type = ? AND entity_id = ?;
+
+insertPendingOp:
+INSERT INTO pending_ops(entity_type, entity_id, op_type, payload_json, created_at_ms, retry_count, last_error)
+VALUES (?, ?, ?, ?, ?, 0, NULL);
+
+deletePendingOpById:
+DELETE FROM pending_ops WHERE id = ?;
+
+markPendingOpRetry:
+UPDATE pending_ops SET retry_count = retry_count + 1, last_error = ? WHERE id = ?;
+
+-- -----------------------------------------------------------------------------
+-- Queries: Local Reminder State
+-- -----------------------------------------------------------------------------
+selectReminderState:
+SELECT * FROM local_reminder_state WHERE note_id = ?;
+
+upsertReminderState:
+INSERT OR REPLACE INTO local_reminder_state(
+  note_id, next_trigger_epoch_ms, last_fired_at_ms, last_wake_triggered_at_ms, dismissed_for_session
+) VALUES (?, ?, ?, ?, ?);
+
+-- -----------------------------------------------------------------------------
+-- Queries: Sync Meta / Local Preferences
+-- -----------------------------------------------------------------------------
+selectMeta:
+SELECT meta_value FROM sync_meta WHERE meta_key = ?;
+
+upsertMeta:
+INSERT OR REPLACE INTO sync_meta(meta_key, meta_value) VALUES (?, ?);
+
+deleteMeta:
+DELETE FROM sync_meta WHERE meta_key = ?;

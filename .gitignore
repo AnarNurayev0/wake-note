@@ -1,0 +1,31 @@
+# IDE / Editor
+*.iml
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Gradle / Kotlin / Build outputs
+.gradle/
+.kotlin/
+build/
+out/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local config & secrets (never commit)
+local.properties
+wakenote.properties
+.env
+.env.*
+*.jks
+*.keystore
+
+# Android / Packaging / Local DB / Logs
+*.apk
+*.aab
+*.db
+*.db-shm
+*.db-wal
+*.log

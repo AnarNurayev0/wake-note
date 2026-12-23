@@ -29,6 +29,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,13 +41,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.wakenote.data.repository.AuthRepository
+import com.wakenote.data.repository.NotesRepository
 import com.wakenote.domain.model.AuthState
 import com.wakenote.domain.model.ThemeMode
 import com.wakenote.domain.model.UserProfile
 import com.wakenote.domain.platform.PlatformInfo
 import com.wakenote.ui.navigation.AppDestination
 import com.wakenote.ui.screens.LoginScreen
+import com.wakenote.ui.screens.NotesScreen
 import com.wakenote.ui.screens.SettingsScreen
+import com.wakenote.ui.screens.WakeNotesPreviewScreen
 import com.wakenote.ui.screens.WorkspacePlaceholderScreen
 import com.wakenote.ui.theme.WakeNoteTheme
 import kotlinx.coroutines.launch
@@ -55,6 +59,7 @@ import org.koin.compose.koinInject
 @Composable
 fun WakeNoteApp() {
     val authRepository: AuthRepository = koinInject()
+    val notesRepository: NotesRepository = koinInject()
     val platformInfo: PlatformInfo = koinInject()
     val scope = rememberCoroutineScope()
 
@@ -63,6 +68,14 @@ fun WakeNoteApp() {
 
     var themeMode by remember { mutableStateOf(authRepository.loadThemeMode()) }
     var isSigningIn by remember { mutableStateOf(false) }
+
+    LaunchedEffect(authState) {
+        when (val state = authState) {
+            is AuthState.Authenticated -> notesRepository.startSync(state.user)
+            is AuthState.SignedOut -> notesRepository.stopSync()
+            else -> Unit
+        }
+    }
 
     WakeNoteTheme(themeMode = themeMode) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
@@ -93,6 +106,7 @@ fun WakeNoteApp() {
                 is AuthState.Authenticated -> {
                     AuthenticatedShell(
                         user = state.user,
+                        notesRepository = notesRepository,
                         platformName = platformInfo.osName,
                         themeMode = themeMode,
                         onThemeModeChange = { mode ->
@@ -100,7 +114,10 @@ fun WakeNoteApp() {
                             authRepository.saveThemeMode(mode)
                         },
                         onSignOut = {
-                            scope.launch { authRepository.signOut() }
+                            scope.launch {
+                                notesRepository.stopSync()
+                                authRepository.signOut()
+                            }
                         }
                     )
                 }
@@ -112,6 +129,7 @@ fun WakeNoteApp() {
 @Composable
 private fun AuthenticatedShell(
     user: UserProfile,
+    notesRepository: NotesRepository,
     platformName: String,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
@@ -133,6 +151,7 @@ private fun AuthenticatedShell(
                 DestinationContent(
                     selected = selected,
                     user = user,
+                    notesRepository = notesRepository,
                     platformName = platformName,
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange,
@@ -158,6 +177,7 @@ private fun AuthenticatedShell(
                 DestinationContent(
                     selected = selected,
                     user = user,
+                    notesRepository = notesRepository,
                     platformName = platformName,
                     themeMode = themeMode,
                     onThemeModeChange = onThemeModeChange,
@@ -268,23 +288,34 @@ private fun DesktopSidebar(
 private fun DestinationContent(
     selected: AppDestination,
     user: UserProfile,
+    notesRepository: NotesRepository,
     platformName: String,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    if (selected == AppDestination.SETTINGS) {
-        SettingsScreen(
+    when (selected) {
+        AppDestination.NOTES -> NotesScreen(
             user = user,
+            notesRepository = notesRepository,
+            modifier = modifier
+        )
+        AppDestination.WAKE -> WakeNotesPreviewScreen(
+            user = user,
+            notesRepository = notesRepository,
+            modifier = modifier
+        )
+        AppDestination.SETTINGS -> SettingsScreen(
+            user = user,
+            notesRepository = notesRepository,
             platformName = platformName,
             themeMode = themeMode,
             onThemeModeChange = onThemeModeChange,
             onSignOut = onSignOut,
             modifier = modifier
         )
-    } else {
-        WorkspacePlaceholderScreen(
+        else -> WorkspacePlaceholderScreen(
             destination = selected,
             user = user,
             modifier = modifier

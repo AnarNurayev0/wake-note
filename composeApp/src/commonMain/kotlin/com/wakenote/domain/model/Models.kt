@@ -39,6 +39,65 @@ sealed interface AuthState {
     data class Error(val message: String) : AuthState
 }
 
+data class Folder(
+    val id: String,
+    val userId: String,
+    val name: String,
+    val colorHex: String? = null,
+    val sortOrder: Int = 0,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val syncStatus: SyncStatus = SyncStatus.PENDING_UPSERT
+)
+
+data class Tag(
+    val id: String,
+    val userId: String,
+    val name: String,
+    val colorHex: String? = null,
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val syncStatus: SyncStatus = SyncStatus.PENDING_UPSERT
+)
+
+data class Note(
+    val id: String,
+    val userId: String,
+    val folderId: String? = null,
+    val title: String,
+    val content: String,
+    val isPinned: Boolean = false,
+    val colorHex: String? = null,
+    val reminderEnabled: Boolean = false,
+    val reminderType: ReminderType = ReminderType.NONE,
+    val remindAtMs: Long? = null,
+    val remindLocalTime: String? = null,
+    val remindTimezone: String? = null,
+    val remindRepeatDaily: Boolean = false,
+    val wakeReminderEnabled: Boolean = false,
+    val tags: List<Tag> = emptyList(),
+    val createdAtMs: Long,
+    val updatedAtMs: Long,
+    val syncStatus: SyncStatus = SyncStatus.PENDING_UPSERT
+)
+
+sealed interface SyncState {
+    data object LocalOnly : SyncState
+    data object Idle : SyncState
+    data object Syncing : SyncState
+    data object Live : SyncState
+    data class Error(val message: String) : SyncState
+}
+
+enum class NoteColorPreset(val label: String, val hex: String?) {
+    NONE("Default", null),
+    INDIGO("Indigo", "#4F46E5"),
+    AMBER("Amber", "#F59E0B"),
+    EMERALD("Sage", "#10B981"),
+    ROSE("Rose", "#E11D48"),
+    SKY("Sky", "#0EA5E9")
+}
+
 data class NoteSummary(
     val id: String,
     val title: String,

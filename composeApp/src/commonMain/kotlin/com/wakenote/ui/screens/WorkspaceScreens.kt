@@ -21,6 +21,7 @@ import androidx.compose.material.icons.outlined.CloudSync
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Logout
 import androidx.compose.material.icons.outlined.PowerSettingsNew
+import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Transform
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -29,15 +30,24 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.wakenote.data.repository.NotesRepository
+import com.wakenote.domain.model.SyncState
 import com.wakenote.domain.model.ThemeMode
 import com.wakenote.domain.model.UserProfile
 import com.wakenote.ui.navigation.AppDestination
+import kotlinx.coroutines.launch
 
 @Composable
 fun WorkspacePlaceholderScreen(
@@ -170,14 +180,148 @@ fun WorkspacePlaceholderScreen(
 }
 
 @Composable
+fun WakeNotesPreviewScreen(
+    user: UserProfile,
+    notesRepository: NotesRepository,
+    modifier: Modifier = Modifier
+) {
+    val scope = rememberCoroutineScope()
+    val wakeNotes by remember(user.id) { notesRepository.observeWakeNotes(user.id) }
+        .collectAsState(initial = emptyList())
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column {
+                Text(
+                    text = "PC Boot / Wake Notes",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+                Text(
+                    text = "${wakeNotes.size} armed · OS boot/wake listeners arrive in Phase 3",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                shape = MaterialTheme.shapes.small
+            ) {
+                Text(
+                    text = "Phase 3 Ready",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+
+        if (wakeNotes.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+            ) {
+                Column(
+                    modifier = Modifier.padding(28.dp).fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.PowerSettingsNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(36.dp),
+                        tint = MaterialTheme.colorScheme.secondary
+                    )
+                    Text(
+                        text = "No wake reminders enabled yet",
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = "Open any note and enable \"Remind on PC Start / Wake\" to queue it here.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            wakeNotes.forEach { note ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.PowerSettingsNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = note.title.ifBlank { "Untitled note" },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (note.content.isNotBlank()) {
+                                Text(
+                                    text = note.content.trim(),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                        Switch(
+                            checked = note.wakeReminderEnabled,
+                            onCheckedChange = {
+                                scope.launch { notesRepository.toggleWakeReminder(note.id) }
+                            },
+                            colors = wakeSwitchColors(isDark)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun SettingsScreen(
     user: UserProfile,
+    notesRepository: NotesRepository,
     platformName: String,
     themeMode: ThemeMode,
     onThemeModeChange: (ThemeMode) -> Unit,
     onSignOut: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val scope = rememberCoroutineScope()
+    val syncState by notesRepository.syncState.collectAsState()
+    val pendingOps by remember { notesRepository.observePendingOpCount() }
+        .collectAsState(initial = 0L)
+    val noteCount by remember(user.id) { notesRepository.observeActiveNoteCount(user.id) }
+        .collectAsState(initial = 0L)
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -222,6 +366,56 @@ fun SettingsScreen(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
         ) {
+            Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Cloud Sync", style = MaterialTheme.typography.titleMedium)
+                    SyncStatusPill(
+                        syncState = syncState,
+                        pendingOps = pendingOps,
+                        isOfflineDemo = user.isOfflineDemo,
+                        onClick = { scope.launch { notesRepository.syncNow() } }
+                    )
+                }
+                Text(
+                    text = "Local notes: $noteCount · Pending changes: $pendingOps",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (syncState is SyncState.Error) {
+                    Text(
+                        text = (syncState as SyncState.Error).message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+                if (!user.isOfflineDemo) {
+                    OutlinedButton(
+                        enabled = syncState !is SyncState.Syncing,
+                        onClick = { scope.launch { notesRepository.syncNow() } }
+                    ) {
+                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Sync Now")
+                    }
+                } else {
+                    Text(
+                        text = "Running in offline local mode. Sign in with Google after configuring wakenote.properties to enable real-time cloud sync.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Appearance", style = MaterialTheme.typography.titleMedium)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +441,7 @@ fun SettingsScreen(
         ) {
             Column(modifier = Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("About WakeNote", style = MaterialTheme.typography.titleMedium)
-                Text("Version 1.0.0 (Phase 1 Scaffold)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Version 1.0.0 (Phase 2 — Notes & Sync)", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Platform: $platformName", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }

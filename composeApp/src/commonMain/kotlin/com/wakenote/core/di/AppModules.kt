@@ -6,6 +6,7 @@ import com.wakenote.data.local.WakeNoteDatabase
 import com.wakenote.data.local.createWakeNoteDatabase
 import com.wakenote.data.remote.SupabaseClientProvider
 import com.wakenote.data.repository.AuthRepository
+import com.wakenote.data.repository.NotesRepository
 import io.github.jan.supabase.SupabaseClient
 import org.koin.core.module.Module
 import org.koin.dsl.module
@@ -22,6 +23,12 @@ val commonModule = module {
             supabaseClient = getOrNull(),
             googleAuthLauncher = get(),
             database = get()
+        )
+    }
+    single {
+        NotesRepository(
+            database = get(),
+            supabaseClient = getOrNull()
         )
     }
 }

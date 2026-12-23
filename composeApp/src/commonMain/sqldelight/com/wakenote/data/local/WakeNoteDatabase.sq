@@ -99,10 +99,23 @@ SELECT * FROM local_folders
 WHERE user_id = ? AND deleted_at_ms IS NULL
 ORDER BY sort_order ASC, name ASC;
 
+selectFolderById:
+SELECT * FROM local_folders WHERE id = ?;
+
 upsertFolder:
 INSERT OR REPLACE INTO local_folders(
   id, user_id, name, color_hex, sort_order, created_at_ms, updated_at_ms, deleted_at_ms, sync_status
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+
+softDeleteFolder:
+UPDATE local_folders
+SET deleted_at_ms = ?, updated_at_ms = ?, sync_status = ?
+WHERE id = ?;
+
+updateFolderSyncStatus:
+UPDATE local_folders
+SET sync_status = ?, updated_at_ms = ?
+WHERE id = ?;
 
 -- -----------------------------------------------------------------------------
 -- Queries: Tags
@@ -112,10 +125,23 @@ SELECT * FROM local_tags
 WHERE user_id = ? AND deleted_at_ms IS NULL
 ORDER BY name ASC;
 
+selectTagById:
+SELECT * FROM local_tags WHERE id = ?;
+
 upsertTag:
 INSERT OR REPLACE INTO local_tags(
   id, user_id, name, color_hex, created_at_ms, updated_at_ms, deleted_at_ms, sync_status
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+
+softDeleteTag:
+UPDATE local_tags
+SET deleted_at_ms = ?, updated_at_ms = ?, sync_status = ?
+WHERE id = ?;
+
+updateTagSyncStatus:
+UPDATE local_tags
+SET sync_status = ?, updated_at_ms = ?
+WHERE id = ?;
 
 -- -----------------------------------------------------------------------------
 -- Queries: Notes
@@ -150,6 +176,20 @@ UPDATE local_notes
 SET deleted_at_ms = ?, updated_at_ms = ?, sync_status = ?
 WHERE id = ?;
 
+updateNoteSyncStatus:
+UPDATE local_notes
+SET sync_status = ?, updated_at_ms = ?
+WHERE id = ?;
+
+selectNotesByFolder:
+SELECT * FROM local_notes
+WHERE user_id = ? AND folder_id = ? AND deleted_at_ms IS NULL;
+
+clearFolderFromNote:
+UPDATE local_notes
+SET folder_id = NULL, updated_at_ms = ?, sync_status = ?
+WHERE id = ?;
+
 countActiveNotes:
 SELECT COUNT(*) FROM local_notes WHERE user_id = ? AND deleted_at_ms IS NULL;
 
@@ -160,6 +200,18 @@ WHERE user_id = ? AND wake_reminder_enabled = 1 AND deleted_at_ms IS NULL;
 -- -----------------------------------------------------------------------------
 -- Queries: Note Tags
 -- -----------------------------------------------------------------------------
+selectActiveNoteTagsForUser:
+SELECT * FROM local_note_tags
+WHERE user_id = ? AND deleted_at_ms IS NULL;
+
+selectNoteTagsByNoteId:
+SELECT * FROM local_note_tags
+WHERE note_id = ?;
+
+selectNoteTagByKey:
+SELECT * FROM local_note_tags
+WHERE note_id = ? AND tag_id = ?;
+
 selectTagsForNote:
 SELECT t.* FROM local_tags t
 INNER JOIN local_note_tags nt ON nt.tag_id = t.id
@@ -170,6 +222,11 @@ upsertNoteTag:
 INSERT OR REPLACE INTO local_note_tags(
   note_id, tag_id, user_id, updated_at_ms, deleted_at_ms, sync_status
 ) VALUES (?, ?, ?, ?, ?, ?);
+
+updateNoteTagSyncStatus:
+UPDATE local_note_tags
+SET sync_status = ?, updated_at_ms = ?
+WHERE note_id = ? AND tag_id = ?;
 
 -- -----------------------------------------------------------------------------
 -- Queries: Outbox Queue (pending_ops)
